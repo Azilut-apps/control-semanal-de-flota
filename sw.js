@@ -1,9 +1,8 @@
-const CACHE_NAME = 'azilut-flota-v5';
+const CACHE_NAME = 'azilut-flota-v6';
 
 // Solo archivos estáticos externos van a caché (CDNs pesados que no cambian).
 const ASSETS_EXTERNOS = [
   'https://cdn.tailwindcss.com',
-  'https://cdn.sheetjs.com/xlsx-0.20.0/package/dist/xlsx.full.min.js',
   'https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js'
 ];
 

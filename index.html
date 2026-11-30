@@ -19,7 +19,6 @@
     <meta property="og:image" content="https://azilut-apps.github.io/control-semanal-de-flota/icon-512.png">
 
     <script src="https://cdn.tailwindcss.com"></script>
-    <script src="https://cdn.sheetjs.com/xlsx-0.20.0/package/dist/xlsx.full.min.js"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
     <style>
         @media print {
@@ -848,11 +847,11 @@
             render();
         }
 
-        function exportExcel(emailTrigger) {
+        async function exportExcel(emailTrigger) {
             if (validate().length > 0) return alert(validate().join('\n'));
+            if (!window.generarExcelEstilizado) return alert('La exportación aún se está cargando. Intentá en unos segundos.');
             saveRecord('Reporte Semanal');
 
-            const wb = XLSX.utils.book_new();
             const data = [
                 ["REPORTE SEMANAL"], ["VEHÍCULO", state.selectedVehicle.description],
                 ["PATENTE", state.selectedVehicle.domain], ["CHOFER", state.formData.driverName],
@@ -860,6 +859,7 @@
                 ["KM", state.formData.startMileage], ["FECHA", state.formData.weekDate], [""]
             ];
 
+            const headerDiario = data.length;
             data.push(["DIA", "ACEITE", "AGUA", "NOTAS"]);
             KEYS.forEach((k, i) => {
                 const d = state.formData.dailyChecks[k];
@@ -868,6 +868,7 @@
             data.push([""]);
 
             // Detalle por Categoría
+            const headerCat = data.length;
             data.push(["CATEGORÍA / GRUPO", "ESTADO / HALLAZGOS"]);
 
             const allItems = [...genericItems, ...specificItems];
@@ -894,19 +895,27 @@
                 data.push(["OBSERVACIONES", state.formData.observations]);
             }
 
-            const ws = XLSX.utils.aoa_to_sheet(data);
-            applyAutoWidths(ws, data);
-            XLSX.utils.book_append_sheet(wb, ws, "Reporte");
-            const fname = `Reporte_${state.selectedVehicle.id}_${state.formData.weekDate}.xlsx`;
-            XLSX.writeFile(wb, fname);
+            try {
+                await window.generarExcelEstilizado({
+                    filas: data,
+                    nombreHoja: "Reporte",
+                    nombreArchivo: `Reporte_${state.selectedVehicle.id}_${state.formData.weekDate}.xlsx`,
+                    titleRows: [0],
+                    headerRows: [headerDiario, headerCat],
+                    freezeRow: headerDiario
+                });
 
-            if (emailTrigger) {
-                const body = `Adjunto reporte para ${state.selectedVehicle.domain}. Obs: ${state.formData.observations || '-'}`;
-                window.location.href = `mailto:administracion@azilutsa.com.ar?subject=Reporte ${state.selectedVehicle.id}&body=${encodeURIComponent(body)}`;
+                if (emailTrigger) {
+                    const body = `Adjunto reporte para ${state.selectedVehicle.domain}. Obs: ${state.formData.observations || '-'}`;
+                    window.location.href = `mailto:administracion@azilutsa.com.ar?subject=Reporte ${state.selectedVehicle.id}&body=${encodeURIComponent(body)}`;
+                }
+            } catch (e) {
+                alert("Error al generar Excel: " + e.message);
             }
         }
 
-        function exportMonthlyReport() {
+        async function exportMonthlyReport() {
+            if (!window.generarExcelEstilizado) return alert('La exportación aún se está cargando. Intentá en unos segundos.');
             let dni = state.formData.driverDni || state.fixedDni;
             if (!dni) {
                 dni = (prompt("Ingresá tu DNI para descargar tu informe mensual:") || "").trim();
@@ -923,8 +932,6 @@
             });
 
             if (monthRecords.length === 0) return alert("No hay registros para este mes.");
-
-            const wb = XLSX.utils.book_new();
 
             // 1. Hoja de Resumen y Créditos
             const credits = calculateMonthlyCredits(dni);
@@ -966,17 +973,21 @@
                 ];
             });
 
-            const ws = XLSX.utils.aoa_to_sheet([...summaryData, detailHeader, ...detailRows]);
-
-            // Auto-fit para el mensual (un poco más generoso)
-            const allRows = [...summaryData, detailHeader, ...detailRows];
-            applyAutoWidths(ws, allRows);
-
-            XLSX.utils.book_append_sheet(wb, ws, "Consolidado Mensual");
-
-            const fname = `Informe_Mensual_${dni}_${currentYear}_${currentMonth+1}.xlsx`;
-            XLSX.writeFile(wb, fname);
-            alert("Informe mensual generado y descargado. Contiene el detalle de controles diarios y créditos acumulados.");
+            const headerIdx = summaryData.length;
+            try {
+                await window.generarExcelEstilizado({
+                    filas: [...summaryData, detailHeader, ...detailRows],
+                    nombreHoja: "Consolidado Mensual",
+                    nombreArchivo: `Informe_Mensual_${dni}_${currentYear}_${currentMonth+1}.xlsx`,
+                    titleRows: [0],
+                    headerRows: [headerIdx],
+                    freezeRow: headerIdx,
+                    filterRow: headerIdx
+                });
+                alert("Informe mensual generado y descargado. Contiene el detalle de controles diarios y créditos acumulados.");
+            } catch (e) {
+                alert("Error al generar Excel: " + e.message);
+            }
         }
 
         async function generateTicketPDF(record, customTitle = "PEDIDO DE MANTENIMIENTO") {
@@ -1733,6 +1744,6 @@
     </script>
 
     <!-- Capa nube: Firestore + Authentication (ver flota-nube.js) -->
-    <script type="module" src="flota-nube.js?v=2"></script>
+    <script type="module" src="flota-nube.js?v=3"></script>
 </body>
 </html>

@@ -151,6 +151,103 @@ function aListaOperativa(unidades) {
     }));
 }
 
+// ---------- Excel estilizado (ExcelJS, carga diferida) ----------
+
+let exceljsCargando = null;
+
+function cargarExcelJS() {
+  if (window.ExcelJS) return Promise.resolve(window.ExcelJS);
+  if (exceljsCargando) return exceljsCargando;
+  exceljsCargando = new Promise((resolve, reject) => {
+    const script = document.createElement("script");
+    script.src = "https://cdnjs.cloudflare.com/ajax/libs/exceljs/4.4.0/exceljs.min.js";
+    script.onload = () => resolve(window.ExcelJS);
+    script.onerror = () => {
+      exceljsCargando = null;
+      reject(new Error("No se pudo cargar ExcelJS"));
+    };
+    document.head.appendChild(script);
+  });
+  return exceljsCargando;
+}
+
+async function generarExcelEstilizado({
+  filas,
+  nombreHoja = "Hoja1",
+  nombreArchivo,
+  titleRows = [],
+  headerRows = [],
+  freezeRow = null,
+  filterRow = null
+}) {
+  const ExcelJS = await cargarExcelJS();
+  const wb = new ExcelJS.Workbook();
+  const ws = wb.addWorksheet(nombreHoja);
+
+  filas.forEach(fila => ws.addRow(fila));
+
+  const numCols = Math.max(1, ...filas.map(f => f.length));
+  for (let col = 1; col <= numCols; col++) {
+    let maxLen = 10;
+    filas.forEach(fila => {
+      const val = fila[col - 1];
+      const len = val === null || val === undefined ? 0 : String(val).length;
+      if (len > maxLen) maxLen = len;
+    });
+    ws.getColumn(col).width = Math.min(maxLen + 3, 50);
+  }
+
+  const bordeFino = { style: "thin", color: { argb: "FFCBD5E1" } };
+  const titleSet = new Set(titleRows);
+  const headerSet = new Set(headerRows);
+
+  filas.forEach((fila, i) => {
+    const esVacia = fila.length === 0 || (fila.length === 1 && fila[0] === "");
+    if (esVacia) return;
+    const row = ws.getRow(i + 1);
+    const colsFila = headerSet.has(i) ? numCols : Math.max(fila.length, 1);
+
+    if (titleSet.has(i)) {
+      row.font = { bold: true, size: 13, color: { argb: "FFB91C1C" } };
+      return;
+    }
+
+    if (headerSet.has(i)) {
+      row.height = 22;
+      for (let col = 1; col <= numCols; col++) {
+        const cell = row.getCell(col);
+        cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFB91C1C" } };
+        cell.font = { bold: true, color: { argb: "FFFFFFFF" } };
+        cell.alignment = { vertical: "middle" };
+        cell.border = { top: bordeFino, left: bordeFino, bottom: bordeFino, right: bordeFino };
+      }
+      return;
+    }
+
+    for (let col = 1; col <= colsFila; col++) {
+      row.getCell(col).border = { top: bordeFino, left: bordeFino, bottom: bordeFino, right: bordeFino };
+    }
+  });
+
+  if (freezeRow !== null && freezeRow >= 0) {
+    ws.views = [{ state: "frozen", ySplit: freezeRow + 1 }];
+  }
+  if (filterRow !== null && filterRow >= 0) {
+    const colLetra = ws.getColumn(numCols).letter;
+    ws.autoFilter = `A${filterRow + 1}:${colLetra}${filterRow + 1}`;
+  }
+
+  const buffer = await wb.xlsx.writeBuffer();
+  const blob = new Blob([buffer], {
+    type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+  });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = nombreArchivo;
+  a.click();
+  URL.revokeObjectURL(a.href);
+}
+
 // ---------- sincronización en tiempo real ----------
 
 onSnapshot(collection(db, "vehiculos"), snap => {
@@ -636,27 +733,45 @@ function verHistorialAdmin(filtroVehiculoId = "") {
     </div>`);
 }
 
-function verPuntajesAdmin() {
+function calcularPuntajesAgrupados() {
   const historial = (window.state?.history || []);
   const conduct = {};
 
   historial.forEach(h => {
-    const dni = h.driverDni || "S/D";
-    const nombre = h.driverName || "Sin Nombre";
-    const key = `${dni}_${nombre}`;
-    if (!conduct[key]) {
-      conduct[key] = { dni, nombre, reportes: 0, puntos: 0, semanasLimpias: 0 };
+    const dni = String(h.driverDni || "S/D").trim() || "S/D";
+    const nombre = (h.driverName || "Sin Nombre").trim();
+    const ts = h.timestamp ? new Date(h.timestamp).getTime() : 0;
+
+    if (!conduct[dni]) {
+      conduct[dni] = { dni, nombre, reportes: 0, puntos: 0, semanasLimpias: 0, _ultimoTs: ts };
     }
-    conduct[key].reportes++;
-    conduct[key].puntos += (h.creditsAwarded || 0);
-    if (h.isCleanWeek) conduct[key].semanasLimpias++;
+    const c = conduct[dni];
+    if (ts >= c._ultimoTs) {
+      c.nombre = nombre;
+      c._ultimoTs = ts;
+    }
+    c.reportes++;
+    c.puntos += (h.creditsAwarded || 0);
+    if (h.isCleanWeek) c.semanasLimpias++;
   });
 
-  const lista = Object.values(conduct).sort((a, b) => b.puntos - a.puntos);
+  return Object.values(conduct).sort((a, b) => (b.puntos - a.puntos) || (b.reportes - a.reportes));
+}
 
-  const filas = lista.length === 0
-    ? `<p class="text-xs text-slate-400 p-4 text-center">No hay registros de conductores en el historial.</p>`
-    : lista.map((c, i) => `
+function obtenerPuntajesFiltrados(lista) {
+  const todosCb = document.getElementById("punt-todos");
+  if (!todosCb || todosCb.checked) return lista;
+  const sel = new Set(Array.from(document.querySelectorAll(".punt-cond:checked")).map(cb => cb.value));
+  return lista.filter(c => sel.has(c.dni));
+}
+
+function renderFilasPuntajes() {
+  const cont = document.getElementById("puntajes-lista");
+  if (!cont) return;
+  const filtrados = obtenerPuntajesFiltrados(calcularPuntajesAgrupados());
+  cont.innerHTML = filtrados.length === 0
+    ? `<p class="text-xs text-slate-400 p-4 text-center">No hay conductores para la selección actual.</p>`
+    : filtrados.map((c, i) => `
         <div class="flex items-center justify-between p-3 border border-slate-200 rounded-xl mb-2 text-xs">
           <div class="flex items-center gap-2.5">
             <span class="w-6 h-6 rounded-full ${i === 0 ? "bg-amber-100 text-amber-700" : "bg-slate-100 text-slate-600"} flex items-center justify-center font-bold">${i + 1}</span>
@@ -670,21 +785,81 @@ function verPuntajesAdmin() {
             <div class="text-[10px] text-green-600 font-bold">⭐ ${c.semanasLimpias} sem. limpias</div>
           </div>
         </div>`).join("");
+}
+
+function verPuntajesAdmin() {
+  const lista = calcularPuntajesAgrupados();
+  const checksConductores = lista.length === 0
+    ? `<p class="text-xs text-slate-400 p-1">Sin conductores registrados.</p>`
+    : lista.map(c => `
+        <label class="flex items-center gap-1.5 text-xs p-1 hover:bg-slate-50 rounded cursor-pointer">
+          <input type="checkbox" class="punt-cond" value="${c.dni}" onchange="syncCheckTodos('punt-cond', 'punt-todos'); renderFilasPuntajes()">
+          <span class="font-bold text-slate-700 truncate">${c.nombre}</span>
+          <span class="text-slate-400">(${c.dni})</span>
+        </label>`).join("");
 
   mostrarModal("puntajes-admin-modal", `
     <div class="flex justify-between items-center mb-3">
       <div>
         <h3 class="font-black text-lg text-slate-800">Puntaje por Conductor</h3>
-        <p class="text-xs text-slate-500">Créditos acumulados según inspecciones realizadas</p>
+        <p class="text-xs text-slate-500">Agrupado por DNI · créditos acumulados</p>
       </div>
       <button onclick="cerrarModal('puntajes-admin-modal'); panelAdmin();" class="text-slate-400 text-2xl px-2">&times;</button>
     </div>
-    <div class="max-h-[60vh] overflow-y-auto">
-      ${filas}
+    <div class="border border-slate-200 rounded-xl p-2.5 mb-3 text-xs">
+      <label class="flex items-center gap-2 font-bold text-slate-800 pb-1.5 mb-1.5 border-b border-slate-100 cursor-pointer">
+        <input id="punt-todos" type="checkbox" checked onchange="toggleCheckGrupo('punt-cond', this.checked); renderFilasPuntajes()">
+        <span>Todos los conductores (${lista.length})</span>
+      </label>
+      <div class="max-h-28 overflow-y-auto space-y-0.5">${checksConductores}</div>
     </div>
+    <div id="puntajes-lista" class="max-h-[42vh] overflow-y-auto"></div>
     <div class="mt-4 flex justify-between items-center">
       <button onclick="cerrarModal('puntajes-admin-modal'); panelAdmin();" class="px-4 py-2 text-xs text-slate-600 font-bold">Volver al panel</button>
+      <button onclick="descargarPuntajesAdmin()" class="px-4 py-2 text-xs bg-green-700 text-white rounded-lg font-bold hover:bg-green-800">📥 Exportar informe</button>
     </div>`);
+
+  renderFilasPuntajes();
+}
+
+async function descargarPuntajesAdmin() {
+  const todos = document.getElementById("punt-todos")?.checked;
+  const sel = Array.from(document.querySelectorAll(".punt-cond:checked")).map(cb => cb.value);
+  if (!todos && sel.length === 0) return alert("Seleccioná al menos un conductor o 'Todos'.");
+
+  const filtrados = obtenerPuntajesFiltrados(calcularPuntajesAgrupados());
+  if (filtrados.length === 0) return alert("No hay conductores para exportar.");
+
+  const summaryData = [
+    ["RANKING DE PUNTAJE POR CONDUCTOR - AZILUT S.A."],
+    ["FILTRO", todos ? "Todos los conductores" : `${filtrados.length} seleccionados`],
+    ["FECHA GENERACIÓN", new Date().toLocaleDateString("es-AR")],
+    [""]
+  ];
+  const header = ["PUESTO", "CONDUCTOR", "DNI", "INSPECCIONES", "SEMANAS LIMPIAS", "PUNTAJE TOTAL"];
+  const rows = filtrados.map((c, i) => [
+    i + 1,
+    c.nombre,
+    c.dni,
+    c.reportes,
+    c.semanasLimpias,
+    c.puntos
+  ]);
+
+  const headerIdx = summaryData.length;
+  try {
+    await generarExcelEstilizado({
+      filas: [...summaryData, header, ...rows],
+      nombreHoja: "Puntajes",
+      nombreArchivo: `Puntajes_Conductores_${new Date().toISOString().split("T")[0]}.xlsx`,
+      titleRows: [0],
+      headerRows: [headerIdx],
+      freezeRow: headerIdx,
+      filterRow: headerIdx
+    });
+  } catch (e) {
+    alert("Error al generar Excel: " + e.message);
+  }
 }
 
 // ---------- informe mensual admin ----------
@@ -765,7 +940,7 @@ function syncCheckTodos(clase, idTodos) {
   todosCb.checked = !algunoMarcado;
 }
 
-function descargarInformeAdmin() {
+async function descargarInformeAdmin() {
   const mesVal = document.getElementById("inf-mes")?.value;
   if (!mesVal) return alert("Seleccioná un mes.");
   const [anioStr, mesStr] = mesVal.split("-");
@@ -834,12 +1009,20 @@ function descargarInformeAdmin() {
     ];
   });
 
-  const allRows = [...summaryData, header, ...rows];
-  const wb = XLSX.utils.book_new();
-  const ws = XLSX.utils.aoa_to_sheet(allRows);
-  if (window.applyAutoWidths) window.applyAutoWidths(ws, allRows);
-  XLSX.utils.book_append_sheet(wb, ws, "Informe Admin");
-  XLSX.writeFile(wb, `Informe_Admin_${anioStr}_${mesStr}.xlsx`);
+  const headerIdx = summaryData.length;
+  try {
+    await generarExcelEstilizado({
+      filas: [...summaryData, header, ...rows],
+      nombreHoja: "Informe Admin",
+      nombreArchivo: `Informe_Admin_${anioStr}_${mesStr}.xlsx`,
+      titleRows: [0],
+      headerRows: [headerIdx],
+      freezeRow: headerIdx,
+      filterRow: headerIdx
+    });
+  } catch (e) {
+    alert("Error al generar Excel: " + e.message);
+  }
 }
 
 // ---------- respaldo y restauración en Firestore (solo admin) ----------
@@ -945,8 +1128,9 @@ Object.assign(window, {
   tapTitulo, abrirDocumentos, abrirArchivo, cerrarModal, resumenSemaforoUnidad,
   entrarAdmin, salirAdmin, toggleVerPass, formUnidad, guardarUnidad, toggleBaja,
   cargarIniciales,
-  verInstructivoAdmin, verHistorialAdmin, verPuntajesAdmin,
+  verInstructivoAdmin, verHistorialAdmin, verPuntajesAdmin, renderFilasPuntajes, descargarPuntajesAdmin,
   verInformeAdmin, toggleCheckGrupo, syncCheckTodos, descargarInformeAdmin,
+  generarExcelEstilizado,
   exportarRespaldoAdmin, restaurarRespaldoAdmin,
   guardarEnNube, crearAlta
 });
