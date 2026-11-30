@@ -156,40 +156,11 @@
         });
 
         async function instalarApp() {
-            if (deferredInstallPrompt) {
-                deferredInstallPrompt.prompt();
-                await deferredInstallPrompt.userChoice;
-                deferredInstallPrompt = null;
-                render();
-                return;
-            }
-            const modal = document.createElement('div');
-            modal.className = 'fixed inset-0 bg-slate-900/60 flex items-center justify-center p-4 z-50';
-            modal.innerHTML = `
-                <div class="bg-white rounded-2xl max-w-md w-full p-5 shadow-2xl text-slate-800">
-                    <div class="flex justify-between items-center mb-3">
-                        <h3 class="font-black text-base text-red-700">📲 Instalar App en este dispositivo</h3>
-                        <button onclick="this.closest('.fixed').remove()" class="text-slate-400 text-2xl leading-none px-1">&times;</button>
-                    </div>
-                    <div class="space-y-2.5 text-xs text-slate-700">
-                        <div class="p-2.5 bg-green-50 border border-green-200 rounded-xl">
-                            <div class="font-bold text-green-900 mb-0.5">Si abriste desde WhatsApp (Android):</div>
-                            <p>Tocá los <b>3 puntos (⋮)</b> arriba a la derecha &rarr; <b>Abrir en Chrome</b> &rarr; luego tocá <b>Instalar App</b> o <b>Agregar a la pantalla principal</b>.</p>
-                        </div>
-                        <div class="p-2.5 bg-blue-50 border border-blue-200 rounded-xl">
-                            <div class="font-bold text-blue-900 mb-0.5">En iPhone / iPad (Safari):</div>
-                            <p>Tocá el botón <b>Compartir (□↑)</b> &rarr; <b>Agregar a inicio</b>.</p>
-                        </div>
-                        <div class="p-2.5 bg-slate-50 border border-slate-200 rounded-xl">
-                            <div class="font-bold text-slate-900 mb-0.5">En PC (Chrome / Edge):</div>
-                            <p>Hacé clic en el ícono de instalar en la barra de direcciones (arriba a la derecha) o en menú <b>(⋮) &rarr; Instalar Control Flota AZILUT</b>.</p>
-                        </div>
-                    </div>
-                    <div class="mt-4 text-right">
-                        <button onclick="this.closest('.fixed').remove()" class="px-4 py-2 text-xs bg-slate-800 text-white rounded-lg font-bold">Entendido</button>
-                    </div>
-                </div>`;
-            document.body.appendChild(modal);
+            if (!deferredInstallPrompt) return;
+            deferredInstallPrompt.prompt();
+            await deferredInstallPrompt.userChoice;
+            deferredInstallPrompt = null;
+            render();
         }
 
         if ('serviceWorker' in navigator) {
@@ -1188,7 +1159,7 @@
                         ` : ''}
                     </div>
                     <div class="flex items-center gap-2">
-                        ${!isAppInstalled() ? `
+                        ${deferredInstallPrompt && !isAppInstalled() ? `
                             <button onclick="instalarApp()" class="px-3 py-1.5 rounded-lg text-xs font-bold bg-red-700 text-white hover:bg-red-800 shadow-sm transition-colors">
                                 📲 Instalar App
                             </button>
