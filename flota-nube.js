@@ -283,8 +283,9 @@ onSnapshot(collection(db, "historial"), snap => {
     window.state.history = Array.from(mapa.values())
       .sort((a, b) => new Date(b.timestamp) - new Date(a.timestamp));
     localStorage.setItem("vehicle_history", JSON.stringify(window.state.history));
-    if (modalAbierto("historial-admin-modal")) verHistorialAdmin();
+    if (modalAbierto("historial-admin-modal")) verHistorialAdmin(historialVehiculoActual, historialTabActual);
     if (modalAbierto("puntajes-admin-modal")) verPuntajesAdmin();
+    if (modalAbierto("admin-modal")) panelAdmin();
   }
 }, err => console.error("historial:", err));
 
@@ -492,10 +493,15 @@ function panelAdmin() {
       </div>`;
     }).join("");
 
+  const pendientesCount = (window.state?.history || []).filter(h => {
+    const a = analizarFallasRegistro(h);
+    return a.totalFallas > 0 && !a.resuelto;
+  }).length;
+
   const acciones = `
     <div class="flex flex-wrap gap-2 mb-4">
       <button onclick="formUnidad(null)" class="px-3 py-2 text-xs bg-slate-800 text-white rounded-lg font-bold">+ Nueva unidad</button>
-      <button onclick="verHistorialAdmin()" class="px-3 py-2 text-xs bg-blue-700 text-white rounded-lg font-bold">📋 Historial por Unidad</button>
+      <button onclick="verHistorialAdmin('', 'pendientes')" class="px-3 py-2 text-xs bg-blue-700 text-white rounded-lg font-bold flex items-center gap-1">📋 Historial por Unidad${pendientesCount > 0 ? `<span class="px-1.5 py-0.5 rounded-full bg-red-500 text-white text-[10px] leading-none">${pendientesCount}</span>` : ""}</button>
       <button onclick="verPuntajesAdmin()" class="px-3 py-2 text-xs bg-amber-600 text-white rounded-lg font-bold">🏆 Puntaje Conductores</button>
       <button onclick="verInformeAdmin()" class="px-3 py-2 text-xs bg-green-700 text-white rounded-lg font-bold">📊 Informe Mensual</button>
       <button onclick="verInstructivoAdmin()" class="px-3 py-2 text-xs border border-slate-300 rounded-lg font-bold text-slate-700">ℹ️ Instructivo Carga</button>
@@ -648,68 +654,159 @@ function verInstructivoAdmin() {
     </div>`);
 }
 
-function verHistorialAdmin(filtroVehiculoId = "") {
-  const historial = (window.state?.history || []);
-  const DIAS_CONTROL = [
-    ["monday", "Lunes"],
-    ["tuesday", "Martes"],
-    ["wednesday", "Miércoles"],
-    ["thursday", "Jueves"],
-    ["friday", "Viernes"],
-    ["saturday", "Sábado"],
-    ["sunday", "Domingo"]
-  ];
-  const esc = s => String(s ?? "")
+let historialVehiculoActual = "";
+let historialTabActual = "pendientes";
+
+const DIAS_CONTROL = [
+  ["monday", "Lunes"],
+  ["tuesday", "Martes"],
+  ["wednesday", "Miércoles"],
+  ["thursday", "Jueves"],
+  ["friday", "Viernes"],
+  ["saturday", "Sábado"],
+  ["sunday", "Domingo"]
+];
+
+function escHtml(s) {
+  return String(s ?? "")
     .replace(/&/g, "&amp;")
     .replace(/</g, "&lt;")
     .replace(/>/g, "&gt;")
     .replace(/"/g, "&quot;");
+}
 
+function analizarFallasRegistro(h) {
+  const itemsReportados = Array.isArray(h?.reportedItems) ? h.reportedItems : [];
+  const fallasDiarias = [];
+  const dc = h?.dailyChecks || {};
+  DIAS_CONTROL.forEach(([key, dia]) => {
+    const d = dc[key];
+    if (!d) return;
+    const nota = d.notes ? ` (${escHtml(d.notes)})` : "";
+    if (d.oil === "MALO") fallasDiarias.push(`${dia}: Aceite en MAL estado${nota}`);
+    if (d.water === "MALO") fallasDiarias.push(`${dia}: Agua en MAL estado${nota}`);
+  });
+  return {
+    itemsReportados,
+    fallasDiarias,
+    totalFallas: itemsReportados.length + fallasDiarias.length,
+    resuelto: h?.adminEstado === "resuelto"
+  };
+}
+
+async function marcarReparacionAdmin(docId, resolver) {
+  if (!docId) return;
+  let cambios;
+  if (resolver) {
+    const nota = prompt("Nota de reparación (opcional — podés dejarlo vacío y aceptar):", "");
+    if (nota === null) return;
+    cambios = {
+      adminEstado: "resuelto",
+      adminResueltoEn: new Date().toISOString(),
+      adminNota: nota.trim()
+    };
+  } else {
+    if (!confirm("¿Reabrir este aviso como pendiente?")) return;
+    cambios = {
+      adminEstado: "pendiente",
+      adminResueltoEn: null,
+      adminNota: ""
+    };
+  }
+
+  try {
+    await setDoc(doc(db, "historial", docId), cambios, { merge: true });
+    const reg = (window.state?.history || []).find(r => claveRegistro(r) === docId);
+    if (reg) Object.assign(reg, cambios);
+    localStorage.setItem("vehicle_history", JSON.stringify(window.state?.history || []));
+    verHistorialAdmin(historialVehiculoActual, historialTabActual);
+  } catch (e) {
+    console.error(e);
+    alert("No se pudo actualizar el estado: " + e.message);
+  }
+}
+
+function verHistorialAdmin(filtroVehiculoId = historialVehiculoActual, tab = historialTabActual) {
+  historialVehiculoActual = filtroVehiculoId;
+  historialTabActual = tab || "pendientes";
+
+  const historial = (window.state?.history || []);
   const opcionesVeh = unidadesNube
     .slice()
     .sort(ordenarPorId)
     .map(u => `<option value="${u.id}" ${filtroVehiculoId === u.id ? "selected" : ""}>${u.id} - ${u.patente} (${u.descripcion})</option>`)
     .join("");
 
-  const filtrados = filtroVehiculoId
+  const porVehiculo = filtroVehiculoId
     ? historial.filter(h => h.vehicleId === filtroVehiculoId)
     : historial;
 
-  const filas = filtrados.length === 0
-    ? `<p class="text-xs text-slate-400 p-4 text-center">No hay registros cargados para esta selección.</p>`
-    : filtrados.map(h => {
-        const fecha = h.timestamp ? new Date(h.timestamp).toLocaleDateString("es-AR") : (h.weekDate || "—");
-        const itemsReportados = Array.isArray(h.reportedItems) ? h.reportedItems : [];
-        const fallasDiarias = [];
-        const dc = h.dailyChecks || {};
-        DIAS_CONTROL.forEach(([key, dia]) => {
-          const d = dc[key];
-          if (!d) return;
-          const nota = d.notes ? ` (${esc(d.notes)})` : "";
-          if (d.oil === "MALO") fallasDiarias.push(`${dia}: Aceite en MAL estado${nota}`);
-          if (d.water === "MALO") fallasDiarias.push(`${dia}: Agua en MAL estado${nota}`);
-        });
+  const conEstado = porVehiculo.map(h => ({ h, analisis: analizarFallasRegistro(h) }));
+  const countPend = conEstado.filter(x => x.analisis.totalFallas > 0 && !x.analisis.resuelto).length;
+  const countRes = conEstado.filter(x => x.analisis.resuelto).length;
+  const countTodos = conEstado.length;
 
-        const totalFallas = itemsReportados.length + fallasDiarias.length;
+  const visibles = conEstado.filter(({ analisis }) => {
+    if (historialTabActual === "pendientes") return analisis.totalFallas > 0 && !analisis.resuelto;
+    if (historialTabActual === "resueltos") return analisis.resuelto;
+    return true;
+  });
+
+  const tabBtn = (id, label, activo) => `
+    <button onclick="verHistorialAdmin('${escHtml(filtroVehiculoId)}', '${id}')"
+      class="flex-1 py-2 px-2 rounded-lg text-[11px] font-bold transition-colors ${activo ? "bg-slate-800 text-white shadow-sm" : "bg-slate-100 text-slate-600 hover:bg-slate-200"}">
+      ${label}
+    </button>`;
+
+  const mensajeVacio = historialTabActual === "pendientes"
+    ? "No hay fallas pendientes de atención."
+    : (historialTabActual === "resueltos" ? "Aún no hay reparaciones archivadas." : "No hay registros cargados para esta selección.");
+
+  const filas = visibles.length === 0
+    ? `<p class="text-xs text-slate-400 p-4 text-center">${mensajeVacio}</p>`
+    : visibles.map(({ h, analisis }) => {
+        const { itemsReportados, fallasDiarias, totalFallas, resuelto } = analisis;
+        const fecha = h.timestamp ? new Date(h.timestamp).toLocaleDateString("es-AR") : (h.weekDate || "—");
+        const docId = escHtml(claveRegistro(h));
         const detalleLista = [
           ...fallasDiarias.map(txt => `<li>• ${txt}</li>`),
-          ...itemsReportados.map(it => `<li>• ${esc(it.label || it.id)}${it.status ? ` <span class="font-bold">(${esc(it.status)})</span>` : ""}</li>`)
+          ...itemsReportados.map(it => `<li>• ${escHtml(it.label || it.id)}${it.status ? ` <span class="font-bold">(${escHtml(it.status)})</span>` : ""}</li>`)
         ].join("");
 
+        const fechaRes = h.adminResueltoEn ? new Date(h.adminResueltoEn).toLocaleDateString("es-AR") : "";
+        let badgeEstado = `<span class="text-green-600 font-bold">✅ Sin fallas</span>`;
+        if (totalFallas > 0 && !resuelto) {
+          badgeEstado = `<span class="text-red-600 font-bold">⚠️ ${totalFallas} ${totalFallas === 1 ? "falla observada" : "fallas observadas"}</span>`;
+        } else if (resuelto) {
+          badgeEstado = `<span class="text-emerald-700 font-bold">🔧 Resuelto${fechaRes ? ` (${fechaRes})` : ""}</span>`;
+        }
+
+        const bloqueAccion = totalFallas > 0 && !resuelto
+          ? `<div class="mt-2 flex justify-end">
+               <button onclick="marcarReparacionAdmin('${docId}', true)" class="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-[11px]">
+                 ✅ Reparación realizada
+               </button>
+             </div>`
+          : (resuelto
+              ? `<div class="mt-2 flex items-center justify-between gap-2 bg-emerald-50 border border-emerald-200 p-2 rounded-lg text-emerald-900">
+                   <span class="text-[11px]">${h.adminNota ? `<b>Nota:</b> ${escHtml(h.adminNota)}` : "Marcado como reparado / atendido."}</span>
+                   <button onclick="marcarReparacionAdmin('${docId}', false)" class="px-2 py-1 rounded border border-emerald-300 text-[10px] font-bold hover:bg-emerald-100 shrink-0">↩️ Reabrir</button>
+                 </div>`
+              : "");
+
         return `
-          <div class="p-3 border border-slate-200 rounded-xl mb-2 text-xs">
+          <div class="p-3 border ${resuelto ? "border-emerald-200 bg-emerald-50/20" : "border-slate-200"} rounded-xl mb-2 text-xs">
             <div class="flex justify-between items-center font-bold text-slate-800 mb-1">
-              <span>🚗 ${esc(h.vehicleId)} · ${esc(h.driverName || "Conductor no especificado")}</span>
+              <span>🚗 ${escHtml(h.vehicleId)} · ${escHtml(h.driverName || "Conductor no especificado")}</span>
               <span class="text-slate-500 font-normal">${fecha}</span>
             </div>
             <div class="text-slate-600 flex justify-between">
-              <span>Km: ${esc(h.startMileage || "—")} · Tipo: ${esc(h.type || "Semanal")}</span>
-              <span class="${totalFallas > 0 ? "text-red-600 font-bold" : "text-green-600 font-bold"}">
-                ${totalFallas > 0 ? `⚠️ ${totalFallas} ${totalFallas === 1 ? "falla observada" : "fallas observadas"}` : "✅ Sin fallas"}
-              </span>
+              <span>Km: ${escHtml(h.startMileage || "—")} · Tipo: ${escHtml(h.type || "Semanal")}</span>
+              ${badgeEstado}
             </div>
             ${totalFallas > 0 ? `<ul class="mt-1.5 bg-red-50 border border-red-100 p-2 rounded-lg text-red-800 space-y-0.5">${detalleLista}</ul>` : ""}
-            ${h.generalObservations ? `<div class="mt-1 bg-slate-50 p-1.5 rounded text-slate-700 italic">"${esc(h.generalObservations)}"</div>` : ""}
+            ${h.generalObservations ? `<div class="mt-1 bg-slate-50 p-1.5 rounded text-slate-700 italic">"${escHtml(h.generalObservations)}"</div>` : ""}
+            ${bloqueAccion}
           </div>`;
       }).join("");
 
@@ -718,14 +815,19 @@ function verHistorialAdmin(filtroVehiculoId = "") {
       <h3 class="font-black text-lg text-slate-800">Historial por Unidad</h3>
       <button onclick="cerrarModal('historial-admin-modal'); panelAdmin();" class="text-slate-400 text-2xl px-2">&times;</button>
     </div>
+    <div class="flex gap-1.5 mb-3">
+      ${tabBtn("pendientes", `⚠️ Pendientes (${countPend})`, historialTabActual === "pendientes")}
+      ${tabBtn("resueltos", `🔧 Reparaciones (${countRes})`, historialTabActual === "resueltos")}
+      ${tabBtn("todos", `📋 Todos (${countTodos})`, historialTabActual === "todos")}
+    </div>
     <div class="mb-3">
       <label class="block text-xs font-bold text-slate-500 uppercase mb-1">Filtrar por vehículo:</label>
-      <select onchange="verHistorialAdmin(this.value)" class="w-full border border-slate-300 p-2.5 rounded-xl text-xs font-medium bg-white">
+      <select onchange="verHistorialAdmin(this.value, '${historialTabActual}')" class="w-full border border-slate-300 p-2.5 rounded-xl text-xs font-medium bg-white">
         <option value="">-- Todos los vehículos (${historial.length} registros) --</option>
         ${opcionesVeh}
       </select>
     </div>
-    <div class="max-h-[60vh] overflow-y-auto">
+    <div class="max-h-[55vh] overflow-y-auto">
       ${filas}
     </div>
     <div class="mt-4 flex justify-between items-center">
@@ -1128,7 +1230,7 @@ Object.assign(window, {
   tapTitulo, abrirDocumentos, abrirArchivo, cerrarModal, resumenSemaforoUnidad,
   entrarAdmin, salirAdmin, toggleVerPass, formUnidad, guardarUnidad, toggleBaja,
   cargarIniciales,
-  verInstructivoAdmin, verHistorialAdmin, verPuntajesAdmin, renderFilasPuntajes, descargarPuntajesAdmin,
+  verInstructivoAdmin, verHistorialAdmin, marcarReparacionAdmin, verPuntajesAdmin, renderFilasPuntajes, descargarPuntajesAdmin,
   verInformeAdmin, toggleCheckGrupo, syncCheckTodos, descargarInformeAdmin,
   generarExcelEstilizado,
   exportarRespaldoAdmin, restaurarRespaldoAdmin,
