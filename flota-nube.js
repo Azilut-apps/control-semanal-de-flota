@@ -52,6 +52,24 @@ let docVehiculo = null;     // unidad abierta en el modal Documentos
 let usuarioAdmin = null;
 let toques = 0;
 let toqueTimer = null;
+let adminLayoutMode = window.innerWidth > 768 ? "pc" : "mobile";
+
+function anchoModalAdmin() {
+  return adminLayoutMode === "pc" ? "max-w-5xl" : "max-w-lg";
+}
+
+function btnModoAdmin(origen = "panel") {
+  const esPc = adminLayoutMode === "pc";
+  return `<button onclick="toggleAdminLayout('${origen}')" class="px-2.5 py-1.5 rounded-lg text-[11px] font-bold border transition-colors ${esPc ? "bg-slate-800 text-white border-slate-800" : "bg-slate-100 text-slate-700 border-slate-300 hover:bg-slate-200"}">${esPc ? "💻 MODO PC" : "📱 MODO MÓVIL"}</button>`;
+}
+
+function toggleAdminLayout(origen = "panel") {
+  adminLayoutMode = adminLayoutMode === "pc" ? "mobile" : "pc";
+  if (origen === "historial") verHistorialAdmin(historialVehiculoActual, historialTabActual);
+  else if (origen === "puntajes") verPuntajesAdmin();
+  else if (origen === "informe") verInformeAdmin();
+  else panelAdmin();
+}
 
 // ---------- utilidades ----------
 
@@ -125,12 +143,12 @@ function modalAbierto(id) {
   return !!document.getElementById(id);
 }
 
-function mostrarModal(id, html) {
+function mostrarModal(id, html, ancho = "max-w-lg") {
   cerrarModal(id);
   const o = document.createElement("div");
   o.id = id;
   o.className = "fixed inset-0 bg-slate-900/60 flex items-center justify-center p-4 z-[60]";
-  o.innerHTML = `<div class="bg-white rounded-2xl w-full max-w-lg max-h-[90vh] overflow-y-auto p-5 shadow-2xl">${html}</div>`;
+  o.innerHTML = `<div class="bg-white rounded-2xl w-full ${ancho} max-h-[90vh] overflow-y-auto p-5 shadow-2xl">${html}</div>`;
   document.body.appendChild(o);
 }
 
@@ -475,18 +493,19 @@ async function salirAdmin() {
 // ---------- ABM de unidades (solo administrador) ----------
 
 function panelAdmin() {
+  const esPc = adminLayoutMode === "pc";
   const filas = unidadesNube
     .slice()
     .sort(ordenarPorId)
     .map(u => {
       const baja = u.activo === false;
       return `
-      <div class="flex items-center justify-between gap-2 p-3 border border-slate-200 rounded-xl mb-2 ${baja ? "opacity-50" : ""}">
-        <div>
-          <div class="font-bold text-sm">${u.id} · ${u.descripcion}</div>
+      <div class="flex items-center justify-between gap-2 p-3 border border-slate-200 rounded-xl ${esPc ? "" : "mb-2"} ${baja ? "opacity-50" : ""}">
+        <div class="min-w-0">
+          <div class="font-bold text-sm truncate">${u.id} · ${u.descripcion}</div>
           <div class="text-xs text-slate-500">${u.patente}${baja ? " · DADA DE BAJA" : ""}</div>
         </div>
-        <div class="flex gap-2">
+        <div class="flex gap-2 shrink-0">
           <button onclick="formUnidad('${u.id}')" class="text-xs font-bold px-3 py-2 rounded-lg border border-slate-300">Editar</button>
           <button onclick="toggleBaja('${u.id}')" class="text-xs font-bold px-3 py-2 rounded-lg text-white ${baja ? "bg-green-600" : "bg-red-600"}">${baja ? "Reactivar" : "Dar de baja"}</button>
         </div>
@@ -515,13 +534,20 @@ function panelAdmin() {
         : ""}
     </div>`;
 
+  const listaUnidades = filas
+    ? (esPc ? `<div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2.5">${filas}</div>` : filas)
+    : '<p class="text-sm text-slate-500">Sin unidades cargadas.</p>';
+
   mostrarModal("admin-modal", `
-    <div class="flex justify-between items-center mb-4">
+    <div class="flex justify-between items-center gap-2 mb-4">
       <h3 class="font-black text-lg">Administración de unidades</h3>
-      <button onclick="salirAdmin()" class="text-xs font-bold text-slate-500 px-3 py-2">Salir</button>
+      <div class="flex items-center gap-2 shrink-0">
+        ${btnModoAdmin("panel")}
+        <button onclick="salirAdmin()" class="text-xs font-bold text-slate-500 px-3 py-2">Salir</button>
+      </div>
     </div>
     ${acciones}
-    ${filas || '<p class="text-sm text-slate-500">Sin unidades cargadas.</p>'}`);
+    ${listaUnidades}`, anchoModalAdmin());
 }
 
 function campo(idCampo, label, valor, deshabilitado = false, tipo = "text") {
@@ -729,8 +755,10 @@ async function marcarReparacionAdmin(docId, resolver) {
 function verHistorialAdmin(filtroVehiculoId = historialVehiculoActual, tab = historialTabActual) {
   historialVehiculoActual = filtroVehiculoId;
   historialTabActual = tab || "pendientes";
+  const esPc = adminLayoutMode === "pc";
 
   const historial = (window.state?.history || []);
+  const mapaUnidades = new Map(unidadesNube.map(u => [u.id, u]));
   const opcionesVeh = unidadesNube
     .slice()
     .sort(ordenarPorId)
@@ -794,12 +822,19 @@ function verHistorialAdmin(filtroVehiculoId = historialVehiculoActual, tab = his
                  </div>`
               : "");
 
+        const unidad = mapaUnidades.get(h.vehicleId);
+        const patenteTxt = unidad?.patente ? ` (${escHtml(unidad.patente)})` : "";
+        const descTxt = unidad?.descripcion
+          ? `<div class="text-[11px] text-slate-500 truncate mb-1">${escHtml(unidad.descripcion)}</div>`
+          : "";
+
         return `
-          <div class="p-3 border ${resuelto ? "border-emerald-200 bg-emerald-50/20" : "border-slate-200"} rounded-xl mb-2 text-xs">
-            <div class="flex justify-between items-center font-bold text-slate-800 mb-1">
-              <span>🚗 ${escHtml(h.vehicleId)} · ${escHtml(h.driverName || "Conductor no especificado")}</span>
-              <span class="text-slate-500 font-normal">${fecha}</span>
+          <div class="p-3 border ${resuelto ? "border-emerald-200 bg-emerald-50/20" : "border-slate-200"} rounded-xl ${esPc ? "" : "mb-2"} text-xs">
+            <div class="flex justify-between items-center font-bold text-slate-800 ${unidad?.descripcion ? "mb-0.5" : "mb-1"}">
+              <span class="truncate">🚗 ${escHtml(h.vehicleId)}${patenteTxt} · ${escHtml(h.driverName || "Conductor no especificado")}</span>
+              <span class="text-slate-500 font-normal shrink-0 ml-2">${fecha}</span>
             </div>
+            ${descTxt}
             <div class="text-slate-600 flex justify-between">
               <span>Km: ${escHtml(h.startMileage || "—")} · Tipo: ${escHtml(h.type || "Semanal")}</span>
               ${badgeEstado}
@@ -810,10 +845,17 @@ function verHistorialAdmin(filtroVehiculoId = historialVehiculoActual, tab = his
           </div>`;
       }).join("");
 
+  const contenidoHistorial = visibles.length === 0
+    ? filas
+    : (esPc ? `<div class="grid grid-cols-1 md:grid-cols-2 gap-2.5">${filas}</div>` : filas);
+
   mostrarModal("historial-admin-modal", `
-    <div class="flex justify-between items-center mb-3">
+    <div class="flex justify-between items-center gap-2 mb-3">
       <h3 class="font-black text-lg text-slate-800">Historial por Unidad</h3>
-      <button onclick="cerrarModal('historial-admin-modal'); panelAdmin();" class="text-slate-400 text-2xl px-2">&times;</button>
+      <div class="flex items-center gap-2 shrink-0">
+        ${btnModoAdmin("historial")}
+        <button onclick="cerrarModal('historial-admin-modal'); panelAdmin();" class="text-slate-400 text-2xl px-2">&times;</button>
+      </div>
     </div>
     <div class="flex gap-1.5 mb-3">
       ${tabBtn("pendientes", `⚠️ Pendientes (${countPend})`, historialTabActual === "pendientes")}
@@ -827,12 +869,12 @@ function verHistorialAdmin(filtroVehiculoId = historialVehiculoActual, tab = his
         ${opcionesVeh}
       </select>
     </div>
-    <div class="max-h-[55vh] overflow-y-auto">
-      ${filas}
+    <div class="max-h-[60vh] overflow-y-auto">
+      ${contenidoHistorial}
     </div>
     <div class="mt-4 flex justify-between items-center">
       <button onclick="cerrarModal('historial-admin-modal'); panelAdmin();" class="px-4 py-2 text-xs text-slate-600 font-bold">Volver al panel</button>
-    </div>`);
+    </div>`, anchoModalAdmin());
 }
 
 function calcularPuntajesAgrupados() {
@@ -870,23 +912,27 @@ function obtenerPuntajesFiltrados(lista) {
 function renderFilasPuntajes() {
   const cont = document.getElementById("puntajes-lista");
   if (!cont) return;
+  const esPc = adminLayoutMode === "pc";
   const filtrados = obtenerPuntajesFiltrados(calcularPuntajesAgrupados());
-  cont.innerHTML = filtrados.length === 0
-    ? `<p class="text-xs text-slate-400 p-4 text-center">No hay conductores para la selección actual.</p>`
-    : filtrados.map((c, i) => `
-        <div class="flex items-center justify-between p-3 border border-slate-200 rounded-xl mb-2 text-xs">
-          <div class="flex items-center gap-2.5">
-            <span class="w-6 h-6 rounded-full ${i === 0 ? "bg-amber-100 text-amber-700" : "bg-slate-100 text-slate-600"} flex items-center justify-center font-bold">${i + 1}</span>
-            <div>
-              <div class="font-bold text-slate-800 text-sm">${c.nombre}</div>
-              <div class="text-slate-500 text-[11px]">DNI: ${c.dni} · ${c.reportes} inspecciones</div>
-            </div>
-          </div>
-          <div class="text-right">
-            <div class="text-sm font-black text-amber-600">${c.puntos} pts</div>
-            <div class="text-[10px] text-green-600 font-bold">⭐ ${c.semanasLimpias} sem. limpias</div>
-          </div>
-        </div>`).join("");
+  if (filtrados.length === 0) {
+    cont.innerHTML = `<p class="text-xs text-slate-400 p-4 text-center">No hay conductores para la selección actual.</p>`;
+    return;
+  }
+  const tarjetas = filtrados.map((c, i) => `
+    <div class="flex items-center justify-between p-3 border border-slate-200 rounded-xl ${esPc ? "" : "mb-2"} text-xs">
+      <div class="flex items-center gap-2.5">
+        <span class="w-6 h-6 rounded-full ${i === 0 ? "bg-amber-100 text-amber-700" : "bg-slate-100 text-slate-600"} flex items-center justify-center font-bold">${i + 1}</span>
+        <div>
+          <div class="font-bold text-slate-800 text-sm">${c.nombre}</div>
+          <div class="text-slate-500 text-[11px]">DNI: ${c.dni} · ${c.reportes} inspecciones</div>
+        </div>
+      </div>
+      <div class="text-right">
+        <div class="text-sm font-black text-amber-600">${c.puntos} pts</div>
+        <div class="text-[10px] text-green-600 font-bold">⭐ ${c.semanasLimpias} sem. limpias</div>
+      </div>
+    </div>`).join("");
+  cont.innerHTML = esPc ? `<div class="grid grid-cols-1 md:grid-cols-2 gap-2.5">${tarjetas}</div>` : tarjetas;
 }
 
 function verPuntajesAdmin() {
@@ -901,12 +947,15 @@ function verPuntajesAdmin() {
         </label>`).join("");
 
   mostrarModal("puntajes-admin-modal", `
-    <div class="flex justify-between items-center mb-3">
+    <div class="flex justify-between items-center gap-2 mb-3">
       <div>
         <h3 class="font-black text-lg text-slate-800">Puntaje por Conductor</h3>
         <p class="text-xs text-slate-500">Agrupado por DNI · créditos acumulados</p>
       </div>
-      <button onclick="cerrarModal('puntajes-admin-modal'); panelAdmin();" class="text-slate-400 text-2xl px-2">&times;</button>
+      <div class="flex items-center gap-2 shrink-0">
+        ${btnModoAdmin("puntajes")}
+        <button onclick="cerrarModal('puntajes-admin-modal'); panelAdmin();" class="text-slate-400 text-2xl px-2">&times;</button>
+      </div>
     </div>
     <div class="border border-slate-200 rounded-xl p-2.5 mb-3 text-xs">
       <label class="flex items-center gap-2 font-bold text-slate-800 pb-1.5 mb-1.5 border-b border-slate-100 cursor-pointer">
@@ -915,11 +964,11 @@ function verPuntajesAdmin() {
       </label>
       <div class="max-h-28 overflow-y-auto space-y-0.5">${checksConductores}</div>
     </div>
-    <div id="puntajes-lista" class="max-h-[42vh] overflow-y-auto"></div>
+    <div id="puntajes-lista" class="max-h-[45vh] overflow-y-auto"></div>
     <div class="mt-4 flex justify-between items-center">
       <button onclick="cerrarModal('puntajes-admin-modal'); panelAdmin();" class="px-4 py-2 text-xs text-slate-600 font-bold">Volver al panel</button>
       <button onclick="descargarPuntajesAdmin()" class="px-4 py-2 text-xs bg-green-700 text-white rounded-lg font-bold hover:bg-green-800">📥 Exportar informe</button>
-    </div>`);
+    </div>`, anchoModalAdmin());
 
   renderFilasPuntajes();
 }
@@ -998,35 +1047,41 @@ function verInformeAdmin() {
         <span class="text-slate-400">(${dni})</span>
       </label>`).join("");
 
+  const esPcInf = adminLayoutMode === "pc";
   mostrarModal("informe-admin-modal", `
-    <div class="flex justify-between items-center mb-3">
+    <div class="flex justify-between items-center gap-2 mb-3">
       <h3 class="font-black text-lg text-slate-800">📊 Informe Mensual (Admin)</h3>
-      <button onclick="cerrarModal('informe-admin-modal'); panelAdmin();" class="text-slate-400 text-2xl px-2">&times;</button>
+      <div class="flex items-center gap-2 shrink-0">
+        ${btnModoAdmin("informe")}
+        <button onclick="cerrarModal('informe-admin-modal'); panelAdmin();" class="text-slate-400 text-2xl px-2">&times;</button>
+      </div>
     </div>
     <div class="space-y-3 text-xs">
       <div>
         <label class="block font-bold text-slate-500 uppercase mb-1">Período (Mes / Año)</label>
         <input id="inf-mes" type="month" value="${mesDefault}" class="w-full border border-slate-300 p-2 rounded-xl text-xs bg-white">
       </div>
-      <div class="border border-slate-200 rounded-xl p-2.5">
-        <label class="flex items-center gap-2 font-bold text-slate-800 pb-1.5 mb-1.5 border-b border-slate-100 cursor-pointer">
-          <input id="inf-unidades-todas" type="checkbox" checked onchange="toggleCheckGrupo('inf-unidad', this.checked)">
-          <span>Todas las unidades (${unidades.length})</span>
-        </label>
-        <div class="max-h-32 overflow-y-auto grid grid-cols-2 gap-1">${checksUnidades}</div>
-      </div>
-      <div class="border border-slate-200 rounded-xl p-2.5">
-        <label class="flex items-center gap-2 font-bold text-slate-800 pb-1.5 mb-1.5 border-b border-slate-100 cursor-pointer">
-          <input id="inf-conductores-todos" type="checkbox" checked onchange="toggleCheckGrupo('inf-conductor', this.checked)">
-          <span>Todos los conductores (${conductores.length})</span>
-        </label>
-        <div class="max-h-32 overflow-y-auto space-y-0.5">${checksConductores}</div>
+      <div class="${esPcInf ? "grid grid-cols-1 md:grid-cols-2 gap-3" : "space-y-3"}">
+        <div class="border border-slate-200 rounded-xl p-2.5">
+          <label class="flex items-center gap-2 font-bold text-slate-800 pb-1.5 mb-1.5 border-b border-slate-100 cursor-pointer">
+            <input id="inf-unidades-todas" type="checkbox" checked onchange="toggleCheckGrupo('inf-unidad', this.checked)">
+            <span>Todas las unidades (${unidades.length})</span>
+          </label>
+          <div class="max-h-40 overflow-y-auto grid grid-cols-2 gap-1">${checksUnidades}</div>
+        </div>
+        <div class="border border-slate-200 rounded-xl p-2.5">
+          <label class="flex items-center gap-2 font-bold text-slate-800 pb-1.5 mb-1.5 border-b border-slate-100 cursor-pointer">
+            <input id="inf-conductores-todos" type="checkbox" checked onchange="toggleCheckGrupo('inf-conductor', this.checked)">
+            <span>Todos los conductores (${conductores.length})</span>
+          </label>
+          <div class="max-h-40 overflow-y-auto space-y-0.5">${checksConductores}</div>
+        </div>
       </div>
     </div>
     <div class="mt-4 flex justify-between items-center">
       <button onclick="cerrarModal('informe-admin-modal'); panelAdmin();" class="px-4 py-2 text-xs text-slate-600 font-bold">Volver</button>
       <button onclick="descargarInformeAdmin()" class="px-4 py-2 text-xs bg-green-700 text-white rounded-lg font-bold hover:bg-green-800">📥 Descargar Excel</button>
-    </div>`);
+    </div>`, anchoModalAdmin());
 }
 
 function toggleCheckGrupo(clase, checked) {
@@ -1228,7 +1283,7 @@ function restaurarRespaldoAdmin(input) {
 
 Object.assign(window, {
   tapTitulo, abrirDocumentos, abrirArchivo, cerrarModal, resumenSemaforoUnidad,
-  entrarAdmin, salirAdmin, toggleVerPass, formUnidad, guardarUnidad, toggleBaja,
+  entrarAdmin, salirAdmin, toggleVerPass, toggleAdminLayout, formUnidad, guardarUnidad, toggleBaja,
   cargarIniciales,
   verInstructivoAdmin, verHistorialAdmin, marcarReparacionAdmin, verPuntajesAdmin, renderFilasPuntajes, descargarPuntajesAdmin,
   verInformeAdmin, toggleCheckGrupo, syncCheckTodos, descargarInformeAdmin,
