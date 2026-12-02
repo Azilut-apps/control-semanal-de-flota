@@ -304,6 +304,10 @@ onSnapshot(collection(db, "historial"), snap => {
     if (modalAbierto("historial-admin-modal")) verHistorialAdmin(historialVehiculoActual, historialTabActual);
     if (modalAbierto("puntajes-admin-modal")) verPuntajesAdmin();
     if (modalAbierto("admin-modal")) panelAdmin();
+    const tagActivo = document.activeElement?.tagName;
+    if (typeof window.render === "function" && (!tagActivo || !["INPUT", "TEXTAREA", "SELECT"].includes(tagActivo))) {
+      window.render();
+    }
   }
 }, err => console.error("historial:", err));
 
@@ -752,6 +756,107 @@ async function marcarReparacionAdmin(docId, resolver) {
   }
 }
 
+function formatearFechaHoraCorta(iso) {
+  if (!iso) return "";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
+  return d.toLocaleString("es-AR", {
+    day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit"
+  });
+}
+
+function abrirResponderConductor(docId) {
+  if (!docId) return;
+  const reg = (window.state?.history || []).find(r => claveRegistro(r) === docId);
+  if (!reg) return;
+
+  const fecha = reg.timestamp ? new Date(reg.timestamp).toLocaleDateString("es-AR") : (reg.weekDate || "—");
+  const previos = Array.isArray(reg.adminMensajes) ? reg.adminMensajes : [];
+  const listaPrevios = previos.length === 0 ? "" : `
+    <div class="mb-3 space-y-1.5 max-h-36 overflow-y-auto bg-slate-50 border border-slate-200 rounded-xl p-2.5">
+      <div class="text-[10px] font-bold text-slate-400 uppercase">Mensajes ya enviados</div>
+      ${previos.map(m => `
+        <div class="text-xs bg-white border border-slate-200 rounded-lg p-2">
+          <div class="flex justify-between items-center text-[10px] text-slate-400 mb-0.5">
+            <span>${formatearFechaHoraCorta(m.fecha)}</span>
+            <span class="${m.leidoEn ? "text-emerald-600 font-bold" : "text-amber-600 font-bold"}">
+              ${m.leidoEn ? `✓ Entendido (${formatearFechaHoraCorta(m.leidoEn)})` : "⏳ Sin leer"}
+            </span>
+          </div>
+          <div class="text-slate-700">${escHtml(m.texto)}</div>
+        </div>
+      `).join("")}
+    </div>`;
+
+  mostrarModal("respuesta-admin-modal", `
+    <div class="flex justify-between items-center mb-2">
+      <h3 class="font-black text-base text-slate-800">💬 Responder al conductor</h3>
+      <button onclick="cerrarModal('respuesta-admin-modal')" class="text-slate-400 text-2xl px-1">&times;</button>
+    </div>
+    <p class="text-xs text-slate-500 mb-3">
+      🚗 <b>${escHtml(reg.vehicleId)}</b> · ${escHtml(reg.driverName || "Conductor")} (${fecha})
+    </p>
+    ${listaPrevios}
+    <label class="block text-[11px] font-bold text-slate-600 uppercase mb-1">Mensaje breve para el conductor</label>
+    <textarea id="respuesta-admin-texto" rows="3" maxlength="400"
+      placeholder="Ej: Turno en taller el jueves 10:00 hs. Circular con precaución."
+      class="w-full border border-slate-300 rounded-xl p-2.5 text-xs focus:outline-none focus:border-blue-500"></textarea>
+    <div class="mt-3 flex justify-end gap-2">
+      <button onclick="cerrarModal('respuesta-admin-modal')" class="px-3 py-2 text-xs font-bold text-slate-600 rounded-lg hover:bg-slate-100">Cancelar</button>
+      <button onclick="enviarRespuestaConductor('${escHtml(docId)}')" class="px-4 py-2 text-xs font-bold bg-blue-600 hover:bg-blue-700 text-white rounded-lg">Enviar mensaje</button>
+    </div>
+  `, "max-w-md");
+
+  setTimeout(() => document.getElementById("respuesta-admin-texto")?.focus(), 50);
+}
+
+async function enviarRespuestaConductor(docId) {
+  if (!docId) return;
+  const textarea = document.getElementById("respuesta-admin-texto");
+  const texto = (textarea?.value || "").trim();
+  if (!texto) {
+    alert("Escribí un mensaje antes de enviar.");
+    textarea?.focus();
+    return;
+  }
+
+  const reg = (window.state?.history || []).find(r => claveRegistro(r) === docId);
+  const actuales = Array.isArray(reg?.adminMensajes) ? reg.adminMensajes : [];
+  const nuevosMensajes = [
+    ...actuales,
+    { texto, fecha: new Date().toISOString(), leidoEn: null }
+  ];
+
+  try {
+    await setDoc(doc(db, "historial", docId), { adminMensajes: nuevosMensajes }, { merge: true });
+    if (reg) reg.adminMensajes = nuevosMensajes;
+    localStorage.setItem("vehicle_history", JSON.stringify(window.state?.history || []));
+    cerrarModal("respuesta-admin-modal");
+    verHistorialAdmin(historialVehiculoActual, historialTabActual);
+  } catch (e) {
+    console.error(e);
+    alert("No se pudo enviar el mensaje: " + e.message);
+  }
+}
+
+async function marcarMensajeLeidoConductor(docId) {
+  if (!docId) return;
+  const reg = (window.state?.history || []).find(r => claveRegistro(r) === docId);
+  if (!reg || !Array.isArray(reg.adminMensajes)) return;
+
+  const ahora = new Date().toISOString();
+  const actualizados = reg.adminMensajes.map(m => (m.leidoEn ? m : { ...m, leidoEn: ahora }));
+
+  try {
+    reg.adminMensajes = actualizados;
+    localStorage.setItem("vehicle_history", JSON.stringify(window.state?.history || []));
+    if (typeof window.render === "function") window.render();
+    await setDoc(doc(db, "historial", docId), { adminMensajes: actualizados }, { merge: true });
+  } catch (e) {
+    console.error("Error marcando lectura:", e);
+  }
+}
+
 function verHistorialAdmin(filtroVehiculoId = historialVehiculoActual, tab = historialTabActual) {
   historialVehiculoActual = filtroVehiculoId;
   historialTabActual = tab || "pendientes";
@@ -809,8 +914,28 @@ function verHistorialAdmin(filtroVehiculoId = historialVehiculoActual, tab = his
           badgeEstado = `<span class="text-emerald-700 font-bold">🔧 Resuelto${fechaRes ? ` (${fechaRes})` : ""}</span>`;
         }
 
+        const mensajesAdmin = Array.isArray(h.adminMensajes) ? h.adminMensajes : [];
+        const bloqueMensajesAdmin = mensajesAdmin.length === 0 ? "" : `
+          <div class="mt-2 bg-blue-50 border border-blue-200 p-2 rounded-lg space-y-1">
+            <div class="text-[10px] font-bold text-blue-700 uppercase">💬 Mensajes enviados al conductor</div>
+            ${mensajesAdmin.map(m => `
+              <div class="text-[11px] bg-white/80 border border-blue-100 rounded px-2 py-1 text-slate-700">
+                <div class="flex justify-between items-center text-[10px] text-slate-400">
+                  <span>${formatearFechaHoraCorta(m.fecha)}</span>
+                  <span class="${m.leidoEn ? "text-emerald-700 font-bold" : "text-amber-600 font-bold"}">
+                    ${m.leidoEn ? `✓ Entendido (${formatearFechaHoraCorta(m.leidoEn)})` : "⏳ Sin leer"}
+                  </span>
+                </div>
+                <div>${escHtml(m.texto)}</div>
+              </div>
+            `).join("")}
+          </div>`;
+
         const bloqueAccion = totalFallas > 0 && !resuelto
-          ? `<div class="mt-2 flex justify-end">
+          ? `<div class="mt-2 flex flex-wrap justify-end gap-2">
+               <button onclick="abrirResponderConductor('${docId}')" class="px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-bold text-[11px]">
+                 💬 Responder al conductor
+               </button>
                <button onclick="marcarReparacionAdmin('${docId}', true)" class="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-[11px]">
                  ✅ Reparación realizada
                </button>
@@ -841,6 +966,7 @@ function verHistorialAdmin(filtroVehiculoId = historialVehiculoActual, tab = his
             </div>
             ${totalFallas > 0 ? `<ul class="mt-1.5 bg-red-50 border border-red-100 p-2 rounded-lg text-red-800 space-y-0.5">${detalleLista}</ul>` : ""}
             ${h.generalObservations ? `<div class="mt-1 bg-slate-50 p-1.5 rounded text-slate-700 italic">"${escHtml(h.generalObservations)}"</div>` : ""}
+            ${bloqueMensajesAdmin}
             ${bloqueAccion}
           </div>`;
       }).join("");
@@ -1285,7 +1411,7 @@ Object.assign(window, {
   tapTitulo, abrirDocumentos, abrirArchivo, cerrarModal, resumenSemaforoUnidad,
   entrarAdmin, salirAdmin, toggleVerPass, toggleAdminLayout, formUnidad, guardarUnidad, toggleBaja,
   cargarIniciales,
-  verInstructivoAdmin, verHistorialAdmin, marcarReparacionAdmin, verPuntajesAdmin, renderFilasPuntajes, descargarPuntajesAdmin,
+  verInstructivoAdmin, verHistorialAdmin, marcarReparacionAdmin, abrirResponderConductor, enviarRespuestaConductor, marcarMensajeLeidoConductor, verPuntajesAdmin, renderFilasPuntajes, descargarPuntajesAdmin,
   verInformeAdmin, toggleCheckGrupo, syncCheckTodos, descargarInformeAdmin,
   generarExcelEstilizado,
   exportarRespaldoAdmin, restaurarRespaldoAdmin,

@@ -1268,6 +1268,41 @@
             const stats = getStats();
 
             const btnClass = (val, target) => `w-8 h-8 rounded text-xs font-bold border flex items-center justify-center transition-colors ${val === target ? (target === 'BUENO' ? 'bg-green-600 text-white border-green-700' : 'bg-red-600 text-white border-red-700') : 'bg-slate-50 text-slate-300 border-slate-200'}`;
+            const escTxt = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+            const fmtFechaHora = (iso) => {
+                if (!iso) return '';
+                const d = new Date(iso);
+                return Number.isNaN(d.getTime()) ? '' : d.toLocaleString('es-AR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+            };
+            const registrosConMensajesSinLeer = (state.history || []).filter(h =>
+                h.vehicleId === v.id && Array.isArray(h.adminMensajes) && h.adminMensajes.some(m => !m.leidoEn)
+            );
+            const cantMensajesSinLeer = registrosConMensajesSinLeer.reduce(
+                (acc, h) => acc + h.adminMensajes.filter(m => !m.leidoEn).length, 0
+            );
+            const bannerMensajesAdmin = registrosConMensajesSinLeer.length === 0 ? '' : `
+                <div class="space-y-3 print:hidden">
+                    ${registrosConMensajesSinLeer.map(h => {
+                        const docId = escTxt(window.claveRegistro(h));
+                        const sinLeer = h.adminMensajes.filter(m => !m.leidoEn);
+                        const fechaReg = h.timestamp ? new Date(h.timestamp).toLocaleDateString('es-AR') : (h.weekDate || '');
+                        return `
+                        <div class="bg-blue-50 border-2 border-blue-300 rounded-2xl p-4 shadow-sm">
+                            <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
+                                <span class="text-xs font-black text-blue-900 uppercase tracking-wide">📩 Mensaje de Administración (${escTxt(v.id)} · ${escTxt(fechaReg)})</span>
+                                <button onclick="marcarMensajeLeidoConductor('${docId}')" class="bg-blue-600 hover:bg-blue-700 text-white px-3 py-1.5 rounded-xl text-xs font-black uppercase shadow-sm transition-colors">✓ Entendido</button>
+                            </div>
+                            <div class="space-y-1.5">
+                                ${sinLeer.map(m => `
+                                    <div class="bg-white/90 border border-blue-200 rounded-xl p-2.5 text-sm text-slate-800">
+                                        <div class="text-[10px] font-bold text-blue-500 mb-0.5">${fmtFechaHora(m.fecha)}</div>
+                                        <div class="font-medium">${escTxt(m.texto)}</div>
+                                    </div>
+                                `).join('')}
+                            </div>
+                        </div>`;
+                    }).join('')}
+                </div>`;
 
             let html = `
             <div class="max-w-5xl mx-auto bg-white shadow-xl rounded-lg overflow-hidden border border-slate-200 print:shadow-none print:border-none print:w-full">
@@ -1281,7 +1316,10 @@
                         </div>
                         <div class="text-right print:hidden flex gap-2 justify-end">
                             <button onclick="abrirDocumentos()" class="bg-red-50 text-red-700 px-3 py-2 rounded text-xs font-bold border border-red-200">📄 Documentos</button>
-                            <button onclick="state.showHistoryModal=true; render()" class="bg-slate-100 text-slate-700 px-3 py-2 rounded text-xs font-bold border border-slate-300">🕒 Ver Historial</button>
+                            <button onclick="state.showHistoryModal=true; render()" class="relative bg-slate-100 text-slate-700 px-3 py-2 rounded text-xs font-bold border border-slate-300">
+                                🕒 Ver Historial
+                                ${cantMensajesSinLeer > 0 ? `<span class="ml-1 inline-flex items-center justify-center px-1.5 py-0.5 text-[10px] font-black text-white bg-blue-600 rounded-full">${cantMensajesSinLeer}</span>` : ''}
+                            </button>
                         </div>
                     </div>
 
@@ -1292,6 +1330,7 @@
                 </div>
 
                 <div class="p-6 space-y-8">
+                    ${bannerMensajesAdmin}
                     <!-- Inputs Identificación -->
                     <div class="grid grid-cols-1 md:grid-cols-12 gap-6">
                         <div class="md:col-span-5">
@@ -1545,6 +1584,27 @@
                                                     ${h.creditReasons.map(r => `
                                                         <span class="text-[8px] bg-slate-50 text-slate-500 px-2 py-0.5 rounded-md border border-slate-100 font-bold uppercase tracking-tighter italic">✨ ${r}</span>
                                                     `).join('')}
+                                                </div>
+                                            ` : ''}
+                                            ${Array.isArray(h.adminMensajes) && h.adminMensajes.length > 0 ? `
+                                                <div class="mt-2.5 bg-blue-50 border border-blue-200 rounded-xl p-2.5 space-y-1.5">
+                                                    <div class="flex items-center justify-between gap-2">
+                                                        <span class="text-[9px] font-black text-blue-800 uppercase tracking-wide">💬 Mensajes de Administración</span>
+                                                        ${h.adminMensajes.some(m => !m.leidoEn) ? `<button onclick="marcarMensajeLeidoConductor('${String(window.claveRegistro(h)).replace(/'/g, "\\'")}'); closeModal(this);" class="bg-blue-600 text-white px-2 py-0.5 rounded-lg text-[9px] font-black uppercase">✓ Entendido</button>` : ''}
+                                                    </div>
+                                                    ${h.adminMensajes.map(m => {
+                                                        const fMsg = m.fecha ? new Date(m.fecha).toLocaleString('es-AR', { day:'2-digit', month:'2-digit', hour:'2-digit', minute:'2-digit' }) : '';
+                                                        const fLeido = m.leidoEn ? new Date(m.leidoEn).toLocaleString('es-AR', { day:'2-digit', month:'2-digit', hour:'2-digit', minute:'2-digit' }) : '';
+                                                        const txtSafe = String(m.texto ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+                                                        return `
+                                                        <div class="bg-white/90 border border-blue-100 rounded-lg px-2 py-1.5 text-[11px] text-slate-700">
+                                                            <div class="flex justify-between text-[9px] text-slate-400 mb-0.5">
+                                                                <span>${fMsg}</span>
+                                                                <span class="${m.leidoEn ? 'text-emerald-600 font-bold' : 'text-amber-600 font-bold'}">${m.leidoEn ? `✓ Entendido (${fLeido})` : 'Nuevo'}</span>
+                                                            </div>
+                                                            <div>${txtSafe}</div>
+                                                        </div>`;
+                                                    }).join('')}
                                                 </div>
                                             ` : ''}
                                         </div>
